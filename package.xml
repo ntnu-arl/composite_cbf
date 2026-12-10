@@ -1,8 +1,8 @@
 <?xml version="1.0"?>
 <package format="3">
     <name>composite_cbf</name>
-    <version>2.0.0</version>
-    <description>Composite CBF Collision Avoidance Safety Filter.</description>
+    <version>2.1.0</version>
+    <description>Composite CBF Collision Avoidance Safety Filter (multirotors: acceleration input, ANYmal: velocity input).</description>
 
     <maintainer email="martin.jacquet@ntnu.no">mjacquet</maintainer>
     <license>BSD-3-Clause</license>
@@ -12,6 +12,8 @@
     <depend>rclcpp</depend>
     <depend>geometry_msgs</depend>
     <depend>sensor_msgs</depend>
+    <depend>nav_msgs</depend>
+    <depend>mavros_msgs</depend>
     <depend>tf2</depend>
     <depend>tf2_ros</depend>
     <depend>tf2_geometry_msgs</depend>

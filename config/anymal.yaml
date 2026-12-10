@@ -1,0 +1,44 @@
+# Composite CBF safety filter - ANYmal D on UniPilot (velocity-commanded, virtual acceleration input)
+# NOTE: starting values, not tuned on hardware yet.
+composite_cbf:
+    ros__parameters:
+        input_mode: velocity    # velocity-commanded robot (multirotors: acceleration)
+        frame_body: base        # ANYmal base: odometry twist is transformed into it via TF, commands are in it
+        output_frame_viz: base
+        ctrl_freq: 50.0         # filter / publish rate [Hz]
+
+        # virtual acceleration model: v_dot = (u - v) / tau
+        tau: 0.3                # velocity tracking time constant [s] - identify over the full chain
+        planar: true            # project obstacles / velocities / commands on the xy plane
+
+        # geometry (base frame)
+        lidar_offset_x: 0.0     # [m] cbf_pc_selector already outputs the cloud in frame_body (TF): keep 0
+        lidar_offset_y: 0.0     #     set to the lidar position only if the cloud arrives in the lidar frame
+        lidar_offset_z: 0.0
+        control_point_x: 0.23   # [m] centre of the safety circle: middle of the front half of the trunk
+        control_point_y: 0.0
+
+        # composite CBF
+        epsilon: 0.45           # [m] safety radius around the control point (0.35 covers the front half + margin)
+        gain: 3.0
+        power: 0.75
+        sigma: 0.1
+        kappa: 100.0
+        gamma: 40.0
+        alpha: 4.0
+        rho: 0.5                # robust term, ~ bound on the acceleration tracking error [m/s^2]
+
+        # filtering and limits
+        lp_gain_in: 0.5         # low-pass on the desired velocity (1 = off)
+        lp_gain_out: 0.5        # low-pass on the safe velocity command (1 = off); adds lag not in the model
+        max_acc_xy: 2.0         # [m/s^2]
+        max_acc_z: 0.0
+        max_vel_xy: 1.0         # [m/s]
+        max_vel_z: 0.0
+
+        # timeouts [s]
+        obs_to: 1.0
+        cmd_to: 0.5
+        odom_to: 0.2            # with obstacles present and stale odometry, the filter commands zero velocity
+        obs_stream_stop: true   # no obstacle message within obs_to -> zero velocity. Requires the selector to
+                                # publish every cycle, also when the cloud is empty.

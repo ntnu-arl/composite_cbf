@@ -11,6 +11,8 @@ find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(mavros_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_ros REQUIRED)
 
 find_package(Eigen3 REQUIRED)
 
@@ -27,7 +29,11 @@ ament_target_dependencies(composite_cbf_node
     sensor_msgs
     mavros_msgs
     nav_msgs
+    tf2
+    tf2_ros
 )
+# imported target: works with Eigen 3.3+ and 5.x (which no longer sets EIGEN3_INCLUDE_DIR)
+target_link_libraries(composite_cbf_node Eigen3::Eigen)
 
 install(TARGETS composite_cbf_node
     DESTINATION lib/${PROJECT_NAME}

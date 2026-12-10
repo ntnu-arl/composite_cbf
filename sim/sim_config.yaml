@@ -1,0 +1,63 @@
+# Local 2D simulation: robot / sensor model.
+# The filter itself is configured by ../config/anymal.yaml (same file as on the robot).
+#
+# The ANYmal D numbers below are estimates of a typical locomotion controller's horizontal velocity tracking,
+# not identified values: replace them with values fitted from your own bags (step responses of cmd vs. odom).
+
+robot:
+  # body footprint used for collision checking (ANYmal D trunk incl. legs, approx.)
+  length: 0.93            # [m]
+  width: 0.53             # [m]
+
+  # locomotion controller command limits (applied by the robot, after the filter)
+  max_vx: 1.0             # [m/s]
+  max_vy: 0.6             # [m/s]
+  max_wz: 1.0             # [rad/s]
+
+  # velocity tracking: dead time + per-axis first-order lag + acceleration saturation
+  dead_time: 0.06         # [s] command transport + policy + actuation
+  tau_vx: 0.25            # [s]
+  tau_vy: 0.30            # [s]
+  tau_wz: 0.20            # [s]
+  max_acc: 1.5            # [m/s^2] horizontal acceleration / deceleration limit (vector norm)
+  max_acc_yaw: 3.0        # [rad/s^2]
+
+  # gait-induced velocity ripple (trot), active while stepping
+  gait_freq: 1.7          # [Hz] stride frequency
+  ripple_vx: 0.03         # [m/s] forward ripple at 2x stride frequency (+ ripple_vx_per_mps * |v|)
+  ripple_vx_per_mps: 0.04
+  ripple_vy: 0.05         # [m/s] lateral sway at stride frequency
+  ripple_wz: 0.04         # [rad/s]
+
+  # slowly varying tracking error (terrain, slip): Ornstein-Uhlenbeck process, active while stepping
+  track_err_std: 0.04     # [m/s] stationary std per axis
+  track_err_tc: 0.5       # [s] correlation time
+
+odom:
+  rate: 100.0             # [Hz] velocity estimate rate seen by the filter
+  noise_std: 0.015        # [m/s]
+
+lidar:
+  rate: 10.0              # [Hz]
+  fov_deg: 180.0          # forward-facing hemispherical lidar, projected to 2D
+  resolution_deg: 1.0
+  min_range: 0.3          # [m] (returns from the robot's own body are cropped)
+  max_range: 8.0          # [m]
+  noise_std: 0.01         # [m] range noise
+  latency: 0.05           # [s] scan stamp -> arrival at the filter
+  mount_x: 0.40           # [m] physical lidar position in the base frame - set to the real mount
+  mount_y: 0.0            #     (on the robot, cbf_pc_selector applies it via TF; the filter's lidar_offset stays 0)
+
+# point selection before the filter (mimics cbf_pc_selector): one point per azimuth bin around the lidar,
+# output transformed to the base frame
+selector:
+  enabled: true
+  bin_deg: 10.0           # azimuth bin width [deg]
+  percentile: 0.0         # range percentile per bin [%] (0 = closest point)
+  min_per_bin: 0          # bins with this many points or fewer are skipped
+  max_range: 4.0          # [m] points farther away are not passed to the filter
+
+sim:
+  physics_rate: 400.0     # [Hz]
+  cmd_rate: 50.0          # [Hz] operator (keyboard / scripted) command rate
+  seed: 0

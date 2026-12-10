@@ -1,0 +1,15 @@
+# Conda environment for the local 2D simulation.
+#   conda env create -f sim/environment.yml
+#   conda activate composite_cbf_sim
+# Uses the system C++ compiler (Xcode command line tools on macOS).
+name: composite_cbf_sim
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - numpy
+  - pyyaml
+  - pygame
+  - cmake>=3.18
+  - eigen=3.4
