@@ -16,6 +16,8 @@ We also release an [embedded implementation for PX4](https://github.com/ntnu-arl
 
 ## Input modes: multirotors and ANYmal
 
+Hardware bring-up checklist for ANYmal D on the UniPilot: [ANYMAL_SETUP.md](ANYMAL_SETUP.md).
+
 The same core serves acceleration-commanded and velocity-commanded robots, selected with `input_mode`:
 
 * `acceleration` (default): the original formulation for multirotors. Input and output are body accelerations.
