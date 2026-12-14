@@ -100,6 +100,8 @@ float CbfSafetyFilter::class_k_fun_grad(float h) {
 
 Eigen::Vector3f& CbfSafetyFilter::apply_filter(double ts_now)
 {
+    _dbg = CbfDebug{};
+
     // timeout old inputs
     timeoutCmd(ts_now);
     timeoutObstacles(ts_now);
@@ -120,10 +122,15 @@ Eigen::Vector3f& CbfSafetyFilter::applyAcceleration()
     projectPlanar(vel);
     projectPlanar(body_acc);
 
+    _dbg.branch = CbfBranch::FILTERED;
+    _dbg.vel = vel;
+    _dbg.acc_nom = body_acc;
     Eigen::Vector3f unfiltered_ouput = body_acc + cbfCorrection(vel, body_acc);
 
     // clamp and low pass acceleration output
     clampAccSetpoint(unfiltered_ouput);
+    _dbg.acc_safe = unfiltered_ouput;
+    _dbg.out_raw = unfiltered_ouput;
     _filtered_ouput = (1.f - _cfg.lp_gain_out) * _filtered_ouput + _cfg.lp_gain_out * unfiltered_ouput;
 
     if (_filtered_ouput.hasNaN())
@@ -145,6 +152,7 @@ Eigen::Vector3f& CbfSafetyFilter::applyVelocity(double ts_now)
     // optional fail-safe: no obstacle data (as opposed to no obstacles) -> stop
     if (_cfg.obs_stream_stop && obsStreamLost(ts_now))
     {
+        _dbg.branch = CbfBranch::STOP_OBS_LOST;
         _filtered_ouput.setZero();
         setStatus(CBF_ERR_OBS_STREAM_LOST);
         return _filtered_ouput;
@@ -162,6 +170,8 @@ Eigen::Vector3f& CbfSafetyFilter::applyVelocity(double ts_now)
     // the virtual acceleration input requires a fresh velocity estimate: stop if it is missing
     if (odomTimedOut(ts_now))
     {
+        _dbg.branch = CbfBranch::STOP_ODOM;
+        _dbg.n_obs = static_cast<int>(_obstacles.size());
         _filtered_ouput.setZero();
         setStatus(CBF_ERR_ODOM_TIMEOUT);
         return _filtered_ouput;
@@ -176,8 +186,13 @@ Eigen::Vector3f& CbfSafetyFilter::applyVelocity(double ts_now)
     const float tau = std::max(_cfg.tau, 1e-3f);
     const Eigen::Vector3f acc_nom = (vel_des - vel) / tau;
 
+    _dbg.branch = CbfBranch::FILTERED;
+    _dbg.vel = vel;
+    _dbg.vel_des = vel_des;
+    _dbg.acc_nom = acc_nom;
     Eigen::Vector3f safe_acc = acc_nom + cbfCorrection(vel, acc_nom);
     clampAccSetpoint(safe_acc);
+    _dbg.acc_safe = safe_acc;
 
     // map the safe virtual acceleration back to a control point velocity, then to the base command
     Eigen::Vector3f unfiltered_ouput = vel + tau * safe_acc - cp_shift_des;
@@ -185,6 +200,7 @@ Eigen::Vector3f& CbfSafetyFilter::applyVelocity(double ts_now)
 
     // clamp and low pass velocity output
     clampVelSetpoint(unfiltered_ouput);
+    _dbg.out_raw = unfiltered_ouput;
     _filtered_ouput = (1.f - _cfg.lp_gain_out) * _filtered_ouput + _cfg.lp_gain_out * unfiltered_ouput;
 
     if (_filtered_ouput.hasNaN())
@@ -199,6 +215,11 @@ Eigen::Vector3f& CbfSafetyFilter::applyVelocity(double ts_now)
 Eigen::Vector3f CbfSafetyFilter::cbfCorrection(const Eigen::Vector3f& vel, const Eigen::Vector3f& body_acc)
 {
     const size_t n = _obstacles.size();
+    _dbg.n_obs = static_cast<int>(n);
+    float d2_min = std::numeric_limits<float>::infinity();
+    for (const auto& o : _obstacles)
+        d2_min = std::min(d2_min, o.squaredNorm());
+    _dbg.d_min = std::sqrt(d2_min);
 
     // composite collision CBF
     // nu1_i
@@ -249,6 +270,10 @@ Eigen::Vector3f CbfSafetyFilter::cbfCorrection(const Eigen::Vector3f& vel, const
         float rho = _cfg.rho * (Lg_h.norm() + Lg_h_mag2);
         eta = -(Lf_h + Lg_h_u + _cfg.alpha*h - rho) / Lg_h_mag2;
     }
+    _dbg.h = h;
+    _dbg.lf_h = Lf_h;
+    _dbg.lg_h_norm = std::sqrt(Lg_h_mag2);
+    _dbg.eta = eta > 0.f ? eta : 0.f;
 
     return (eta > 0.f ? eta : 0.f) * Lg_h;
 }

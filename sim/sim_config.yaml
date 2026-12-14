@@ -34,27 +34,28 @@ robot:
   track_err_tc: 0.5       # [s] correlation time
 
 odom:
-  rate: 100.0             # [Hz] velocity estimate rate seen by the filter
+  rate: 50.0              # [Hz] velocity estimate rate seen by the filter (/msf_core/odometry_50hz)
   noise_std: 0.015        # [m/s]
 
 lidar:
   rate: 10.0              # [Hz]
-  fov_deg: 180.0          # forward-facing hemispherical lidar, projected to 2D
-  resolution_deg: 1.0
-  min_range: 0.3          # [m] (returns from the robot's own body are cropped)
+  fov_deg: 189.0          # Hesai JT128 dome facing forward (189 deg), projected to 2D
+  resolution_deg: 0.2     # JT128: 1800 points per channel and turn
+  min_range: 0.1          # [m] same as cbf_pc_selector config/anymal.yaml
   max_range: 8.0          # [m]
   noise_std: 0.01         # [m] range noise
-  latency: 0.05           # [s] scan stamp -> arrival at the filter
-  mount_x: 0.40           # [m] physical lidar position in the base frame - set to the real mount
-  mount_y: 0.0            #     (on the robot, cbf_pc_selector applies it via TF; the filter's lidar_offset stays 0)
+  latency: 0.15          # [s] scan stamp -> arrival at the filter: /lidar_points is 119 ms old (median, max 150)
+                          # on arrival in ROS 2 (2026-12-11), plus the selector; it re-stamps its output with now()
+  mount_x: 0.209          # [m] physical lidar position in the base frame (estimated mount, ANYMAL_SETUP.md 2b)
+  mount_y: 0.019          #     (on the robot, cbf_pc_selector applies it via TF; the filter's lidar_offset stays 0)
 
 # point selection before the filter (mimics cbf_pc_selector): one point per azimuth bin around the lidar,
 # output transformed to the base frame
 selector:
   enabled: true
   bin_deg: 10.0           # azimuth bin width [deg]
-  percentile: 0.0         # range percentile per bin [%] (0 = closest point)
-  min_per_bin: 0          # bins with this many points or fewer are skipped
+  percentile: 5.0         # range percentile per bin [%] (0 = closest point), as cbf_pc_selector anymal.yaml
+  min_per_bin: 3          # bins with this many points or fewer are skipped
   max_range: 4.0          # [m] points farther away are not passed to the filter
 
 sim:

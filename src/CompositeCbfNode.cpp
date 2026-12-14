@@ -1,7 +1,9 @@
 #include "composite_cbf/CompositeCbfNode.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 
 #include <tf2/exceptions.h>
@@ -93,6 +95,7 @@ CompositeCbfNode::CompositeCbfNode()
         cfg.control_point_x = cfg.control_point_y = 0.f;
     }
     _cbf.setConfig(cfg);
+    _cmd_to = cfg.cmd_to;
     _lidar_offset_set = cfg.lidar_offset_x != 0.f || cfg.lidar_offset_y != 0.f || cfg.lidar_offset_z != 0.f;
 
     if (_velocity_mode)
@@ -116,6 +119,7 @@ CompositeCbfNode::CompositeCbfNode()
         _command_pub_postarget = this->create_publisher<mavros_msgs::msg::PositionTarget>("~/safe_cmd_postarget", 10);
     _output_viz_pub = this->create_publisher<geometry_msgs::msg::TwistStamped>("~/output_viz", 10);
     _input_viz_pub = this->create_publisher<geometry_msgs::msg::TwistStamped>("~/input_viz", 10);
+    _debug_pub = this->create_publisher<sensor_msgs::msg::JointState>("~/debug", 10);
 
     _obstacle_sub = this->create_subscription<sensor_msgs::msg::PointCloud2>(
     "~/obstacles", rclcpp::SensorDataQoS(),
@@ -188,6 +192,7 @@ void CompositeCbfNode::obstacleCb(const sensor_msgs::msg::PointCloud2::ConstShar
 
     double now = rclcpp::Time(msg->header.stamp).seconds();
     _cbf.setObstacles(obstacles, now);
+    _t_last_obs = rclcpp::Time(this->now()).seconds();
 }
 
 bool CompositeCbfNode::lookupOdomTransform(const std::string& child_frame)
@@ -244,7 +249,11 @@ void CompositeCbfNode::odometryCb(const nav_msgs::msg::Odometry::ConstSharedPtr 
         }
     }
 
-    _cbf.setVel(v, w.z(), rclcpp::Time(this->now()).seconds());
+    const double now = rclcpp::Time(this->now()).seconds();
+    _t_last_odom = now;
+    _vel_meas = v;
+    _wz_meas = w.z();
+    _cbf.setVel(v, w.z(), now);
 }
 
 void CompositeCbfNode::commandCb(const geometry_msgs::msg::Twist::ConstSharedPtr msg)
@@ -254,6 +263,10 @@ void CompositeCbfNode::commandCb(const geometry_msgs::msg::Twist::ConstSharedPtr
 
 void CompositeCbfNode::commandStampedCb(const geometry_msgs::msg::TwistStamped::ConstSharedPtr msg)
 {
+    // the command is used as a body-frame command (frame_body): a different frame_id is not transformed
+    if (!_frame_body.empty() && !msg->header.frame_id.empty() && msg->header.frame_id != _frame_body)
+        RCLCPP_WARN_ONCE(get_logger(), "stamped command is in '%s' but is used as a '%s' (body frame) command",
+                         msg->header.frame_id.c_str(), _frame_body.c_str());
     handleCommand(msg->twist);
 }
 
@@ -265,6 +278,8 @@ void CompositeCbfNode::handleCommand(const geometry_msgs::msg::Twist& twist)
         twist.linear.z
     );  // acceleration or velocity depending on input_mode, assumed to be body frame
     double now = rclcpp::Time(this->now()).seconds();
+    _t_last_cmd = now;
+    _cmd_last = setpoint;
     _wz_des = twist.angular.z;
     _cbf.setCmd(setpoint, _wz_des, now);
 
@@ -306,7 +321,15 @@ void CompositeCbfNode::cmdTimerCb()
             _wz_des = 0.f;
         const uint32_t stop_flags = CBF_WARN_CMD_TIMEOUT | CBF_ERR_NAN_OUTPUT | CBF_ERR_ODOM_TIMEOUT | CBF_ERR_OBS_STREAM_LOST;
         wz = (status & stop_flags) ? 0.f : _wz_des;
+        // no fresh nominal command (never received or older than cmd_to): stand still. Filtering a zero command
+        // would otherwise push the robot away from points inside epsilon on its own, e.g. backward into the blind side.
+        if (_t_last_cmd < 0.0 || now - _t_last_cmd > _cmd_to)
+        {
+            sp.setZero();
+            wz = 0.f;
+        }
     }
+    publishDebug(status, _t_last_cmd >= 0.0 && now - _t_last_cmd <= _cmd_to, sp, wz, now);
 
     // publish twist msg
     geometry_msgs::msg::Twist msg_safe_twist{};
@@ -345,6 +368,52 @@ void CompositeCbfNode::cmdTimerCb()
     msg_safe_postarget.acceleration_or_force.z = sp(2);
     msg_safe_postarget.yaw_rate = _wz_des;
     _command_pub_postarget->publish(msg_safe_postarget);
+}
+
+// Filter internals at ctrl_freq, for bags / PlotJuggler. sensor_msgs/JointState is used as a named float
+// array: it bridges to ROS 1 without custom messages and PlotJuggler shows every entry by name
+// (/composite_cbf/debug/<name>/position). NaN: not computed in this cycle (e.g. pass-through, stop).
+void CompositeCbfNode::publishDebug(uint32_t status, bool cmd_fresh, const Eigen::Vector3f& out, float wz_out,
+                                    double now)
+{
+    static const std::vector<std::string> names = {
+        "status",       // CbfStatus bits of this cycle: 1 obs timeout, 2 cmd timeout, 4 NaN, 8 odom timeout, 16 obs lost
+        "branch",       // CbfBranch: 0 pass-through (no obstacles), 1 filtered, 2 stop (obs lost), 3 stop (odom)
+        "cmd_fresh",    // 1: nominal command younger than cmd_to; 0: output forced to zero
+        "age_cmd", "age_odom", "age_obs",            // [s] since the last message was received
+        "n_obs", "d_min", "clearance",               // obstacle points; nearest one from the control point; d_min - epsilon
+        "h", "lf_h", "lg_h_norm", "eta",             // composite barrier, its Lie derivatives, QP multiplier (> 0: active)
+        "cmd_vx", "cmd_vy", "cmd_wz",                // nominal command as received (body frame)
+        "vel_vx", "vel_vy", "vel_wz",                // measured velocity, body frame origin (odometry after TF)
+        "vel_cp_x", "vel_cp_y", "vel_des_cp_x", "vel_des_cp_y",  // at the control point (velocity mode)
+        "acc_nom_x", "acc_nom_y", "acc_safe_x", "acc_safe_y",    // nominal / safe virtual acceleration
+        "out_raw_x", "out_raw_y",                    // filter output before the output low-pass
+        "out_vx", "out_vy", "out_wz",                // published command
+        "tau", "rho", "epsilon", "gain", "alpha", "max_vel_xy",  // active parameters
+    };
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const auto age = [&](double t) { return t < 0.0 ? nan : static_cast<float>(now - t); };
+    const CbfDebug& d = _cbf.debug();
+    const CbfConfig& c = _cbf.config();
+
+    sensor_msgs::msg::JointState msg;
+    msg.header.stamp = this->now();
+    msg.header.frame_id = _frame_viz;
+    msg.name = names;
+    msg.position = {
+        static_cast<double>(status), static_cast<double>(static_cast<uint8_t>(d.branch)), cmd_fresh ? 1.0 : 0.0,
+        age(_t_last_cmd), age(_t_last_odom), age(_t_last_obs),
+        static_cast<double>(d.n_obs), d.d_min, d.d_min - c.epsilon,
+        d.h, d.lf_h, d.lg_h_norm, d.eta,
+        _cmd_last.x(), _cmd_last.y(), _wz_des,
+        _vel_meas.x(), _vel_meas.y(), _wz_meas,
+        d.vel.x(), d.vel.y(), d.vel_des.x(), d.vel_des.y(),
+        d.acc_nom.x(), d.acc_nom.y(), d.acc_safe.x(), d.acc_safe.y(),
+        d.out_raw.x(), d.out_raw.y(),
+        out.x(), out.y(), wz_out,
+        c.tau, c.rho, c.epsilon, c.gain, c.alpha, c.max_vel_xy,
+    };
+    _debug_pub->publish(msg);
 }
 
 int main(int argc, char **argv)

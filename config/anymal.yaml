@@ -19,8 +19,9 @@ composite_cbf:
         control_point_y: 0.0
 
         # composite CBF
-        epsilon: 0.45           # [m] safety radius around the control point (0.35 covers the front half + margin)
-        gain: 3.0
+        epsilon: 0.35           # [m] safety radius around the control point (0.35 covers the front half + margin)
+        gain: 2.0               # 3.0 came within 7 mm of a thin pole in the sim with the real mount, 150 ms cloud
+                                # latency (measured 120-150 ms) and the pessimistic tracking model; 2.0 kept >= 0.18 m
         power: 0.75
         sigma: 0.1
         kappa: 100.0

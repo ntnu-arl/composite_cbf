@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 #include <Eigen/Dense>
 
@@ -57,6 +58,30 @@ struct CbfConfig {
     bool obs_stream_stop = false; // command zero velocity if no obstacle message arrived within obs_to
 };
 
+// What the filter did in the last apply_filter() call, for logging. NaN: not computed in that call.
+enum class CbfBranch : uint8_t {
+    PASS_THROUGH = 0,  // no obstacles: command passed through (clamped)
+    FILTERED = 1,      // composite CBF-QP evaluated (the correction may still be zero: see eta)
+    STOP_OBS_LOST = 2, // velocity mode: no obstacle message within obs_to (obs_stream_stop)
+    STOP_ODOM = 3,     // velocity mode: obstacles present but odometry stale
+};
+
+struct CbfDebug {
+    static constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+    CbfBranch branch = CbfBranch::PASS_THROUGH;
+    int n_obs = 0;            // obstacle points used
+    float d_min = nan;        // [m] distance from the control point to the nearest obstacle (planar if planar)
+    float h = nan;            // composite barrier value (>= 0: safe set)
+    float lf_h = nan;         // L_f h
+    float lg_h_norm = nan;    // |L_g h|
+    float eta = nan;          // QP multiplier: > 0 when the filter modifies the command
+    Eigen::Vector3f vel = Eigen::Vector3f::Constant(nan);       // velocity used (control point in velocity mode)
+    Eigen::Vector3f vel_des = Eigen::Vector3f::Constant(nan);   // desired velocity (control point), velocity mode
+    Eigen::Vector3f acc_nom = Eigen::Vector3f::Constant(nan);   // nominal (virtual) acceleration
+    Eigen::Vector3f acc_safe = Eigen::Vector3f::Constant(nan);  // safe (virtual) acceleration, clamped
+    Eigen::Vector3f out_raw = Eigen::Vector3f::Constant(nan);   // output before the output low-pass
+};
+
 /*
  * Composite CBF safety filter.
  *
@@ -94,6 +119,9 @@ public:
     // pop (get and reset) status
     uint32_t popStatus();
 
+    // internals of the last apply_filter() call
+    const CbfDebug& debug() const { return _dbg; }
+
 private:
     Eigen::Vector3f& applyAcceleration();
     Eigen::Vector3f& applyVelocity(double ts_now);
@@ -123,6 +151,7 @@ private:
     std::vector<float> _nu1_gamma;  // stored in class to avoid reallocating at each filter loop
 
     uint32_t _status{CBF_OK};
+    CbfDebug _dbg;
     void setStatus(uint32_t flag);
 
     void clampAccSetpoint(Eigen::Vector3f& acceleration_setpoint);
